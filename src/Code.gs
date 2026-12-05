@@ -1,8 +1,8 @@
 /**
- * 入院・手術・発注管理 v0.3
+ * 入院・手術・発注管理 v0.4
  * Googleスプレッドシート（コンテナバインド）＋ Apps Script ウェブアプリ
  *
- * ・入院／外来手術の登録と病床カレンダー
+ * ・入院／外来手術の登録と部屋の管理表（個室・入院時刻つき）
  * ・薬品・医療材料の発注入力
  * ・収益表、支出合計、発注集計、発注書の Excel 出力
  *
@@ -19,7 +19,8 @@ const SH = {
   BOOK: '手術・入院台帳',
   PROC: '術式マスタ',
   DOC: '医師マスタ',
-  BED: 'ベッドマスタ',
+  ROOM: '部屋マスタ',
+  REF: '紹介元マスタ',
   SLOT: '手術枠マスタ',
   VEND: '発注先マスタ',
   ITEM: '品目マスタ',
@@ -34,16 +35,17 @@ const ASH = {
   CONF: '管理者設定'
 };
 // 持ち主以外は編集できないように保護するシート
-const PROTECTED = ['PROC', 'DOC', 'BED', 'SLOT', 'VEND', 'ITEM', 'CONF'];
+const PROTECTED = ['PROC', 'DOC', 'ROOM', 'REF', 'SLOT', 'VEND', 'ITEM', 'CONF'];
 const ADMIN_PROP = 'ADMIN_SPREADSHEET_ID';
 const APP_TITLE = '入院・手術・発注管理';
 
 const HEAD = {
-  BOOK: ['予約ID', '患者ID', '術式コード', '区分', '手術日', '眼', '執刀医', '入院日', '泊数', 'ベッド番号',
+  BOOK: ['予約ID', '患者ID', '術式コード', '区分', '手術日', '眼', '執刀医', '入院日', '入院時刻', '泊数', '部屋', '紹介元',
     '状態', 'メモ', '登録者', '登録日時', '更新者', '更新日時', 'カレンダーイベントID'],
   PROC: ['術式コード', '表示名', '収益区分', '標準泊数', '色分け', '有効'],
   DOC: ['氏名', '有効'],
-  BED: ['ベッド番号', '名称', '有効'],
+  ROOM: ['部屋番号', '名称', '有効'],
+  REF: ['紹介元', '入院時刻（固定）', '有効'],
   SLOT: ['曜日', '手術枠数'],
   VEND: ['発注先', '発注書の宛名', '入力方法', '手術コストに含める', '有効'],
   ITEM: ['品目ID', '発注先', '区分', '小区分', '商品コード', '品名', 'メーカー', '規格', '入数', '薬価', '納入価', '後発', '有効'],
@@ -58,8 +60,8 @@ const HEAD = {
 };
 
 // 台帳の列番号（0始まり）
-const B = { id: 0, pid: 1, proc: 2, kind: 3, op: 4, eye: 5, doc: 6, admit: 7, nights: 8, bed: 9, status: 10, memo: 11,
-  cBy: 12, cAt: 13, uBy: 14, uAt: 15, ev: 16 };
+const B = { id: 0, pid: 1, proc: 2, kind: 3, op: 4, eye: 5, doc: 6, admit: 7, atime: 8, nights: 9, room: 10, ref: 11,
+  status: 12, memo: 13, cBy: 14, cAt: 15, uBy: 16, uAt: 17, ev: 18 };
 const O = { id: 0, date: 1, vendor: 2, item: 3, name: 4, group: 5, sub: 6, spec: 7, pack: 8, price: 9, qty: 10, amount: 11,
   memo: 12, status: 13, cBy: 14, cAt: 15, uBy: 16, uAt: 17 };
 
@@ -77,11 +79,14 @@ function setup() {
   const ss = SpreadsheetApp.getActive();
   const me = currentEmail_();
 
+  upgrade_(ss);
+
   const book = makeSheet_(ss, SH.BOOK, HEAD.BOOK, []);
   if (book) {
     book.getRange('B:B').setNumberFormat('@');          // 患者IDの先頭0を保持
     book.getRange('E2:E').setNumberFormat('yyyy-mm-dd');
     book.getRange('H2:H').setNumberFormat('yyyy-mm-dd');
+    book.getRange('I:I').setNumberFormat('@');          // 入院時刻は「10:00」のような文字で持つ
   }
 
   const proc = makeSheet_(ss, SH.PROC, HEAD.PROC, [
@@ -97,8 +102,14 @@ function setup() {
   const doc = makeSheet_(ss, SH.DOC, HEAD.DOC, []);
   if (doc) checkboxes_(doc, 2, 50);
 
-  const bed = makeSheet_(ss, SH.BED, HEAD.BED, [1, 2, 3, 4, 5, 6].map(n => [n, 'ベッド' + n, true]));
-  if (bed) checkboxes_(bed, 3, 50);
+  const room = makeSheet_(ss, SH.ROOM, HEAD.ROOM, [301, 302, 305, 306].map(n => [n, n + '号室', true]));
+  if (room) checkboxes_(room, 3, 50);
+
+  const ref = makeSheet_(ss, SH.REF, HEAD.REF, []);
+  if (ref) {
+    ref.getRange('B:B').setNumberFormat('@');
+    checkboxes_(ref, 3, 50);
+  }
 
   makeSheet_(ss, SH.SLOT, HEAD.SLOT, ['月', '火', '水', '木', '金', '土', '日'].map(w => [w, 0]));
 
@@ -122,10 +133,18 @@ function setup() {
   const order = makeSheet_(ss, SH.ORDER, HEAD.ORDER, []);
   if (order) order.getRange('B2:B').setNumberFormat('yyyy-mm-dd');
 
-  makeSheet_(ss, SH.CONF, HEAD.CONF, [
-    ['施設名', '', '画面上部と出力ファイルに表示（任意）'],
-    ['カレンダーID', '', '入れると Googleカレンダーへ自動反映（空欄なら反映しない）']
-  ]);
+  const conf = makeSheet_(ss, SH.CONF, HEAD.CONF, []);
+  if (conf) {
+    conf.getRange('B:B').setNumberFormat('@');          // 時刻を文字のまま持つ
+    conf.getRange(2, 1, 6, 3).setValues([
+      ['施設名', '', '画面上部と出力ファイルに表示（任意）'],
+      ['カレンダーID', '', '入れると Googleカレンダーへ自動反映（空欄なら反映しない）'],
+      ['入院受付開始', '9:30', '入院時刻のボタンの最初の時刻'],
+      ['入院受付終了', '15:00', '入院時刻のボタンの最後の時刻'],
+      ['入院時刻の刻み(分)', '30', '入院時刻のボタンの間隔'],
+      ['退院時刻', '9:30', '退院日のこの時刻から、同じ部屋に次の入院を入れられる']
+    ]);
+  }
 
   makeSheet_(ss, SH.LOG, HEAD.LOG, []);
 
@@ -172,6 +191,37 @@ function setupAdmin_(ss) {
   const def = admin.getSheetByName('シート1') || admin.getSheetByName('Sheet1');
   if (def && def.getLastRow() === 0 && admin.getSheets().length > 1) admin.deleteSheet(def);
   return admin;
+}
+
+/**
+ * v0.3 の台帳（ベッド番号の列）を v0.4 の形（入院時刻・部屋・紹介元）に直す。
+ * 既存の記録は入院時刻を空欄のまま残す（読み込み時は 9:30 として扱う）。
+ */
+function upgrade_(ss) {
+  const book = ss.getSheetByName(SH.BOOK);
+  if (book && str_(book.getRange(1, 10).getValue()) === 'ベッド番号' && str_(book.getRange(1, 9).getValue()) === '泊数') {
+    book.insertColumnAfter(8);                          // 入院日の後ろに入院時刻
+    book.getRange(1, 9).setValue('入院時刻');
+    book.getRange('I:I').setNumberFormat('@');
+    book.getRange(1, 11).setValue('部屋');
+    book.insertColumnAfter(11);                         // 部屋の後ろに紹介元
+    book.getRange(1, 12).setValue('紹介元');
+  }
+  const conf = ss.getSheetByName(SH.CONF);
+  if (conf) {
+    const have = conf.getDataRange().getValues().map(r => str_(r[0]));
+    const add = [
+      ['入院受付開始', '9:30', '入院時刻のボタンの最初の時刻'],
+      ['入院受付終了', '15:00', '入院時刻のボタンの最後の時刻'],
+      ['入院時刻の刻み(分)', '30', '入院時刻のボタンの間隔'],
+      ['退院時刻', '9:30', '退院日のこの時刻から、同じ部屋に次の入院を入れられる']
+    ].filter(r => have.indexOf(r[0]) < 0);
+    if (add.length) {
+      const start = conf.getLastRow() + 1;
+      conf.getRange(start, 2, add.length, 1).setNumberFormat('@');
+      conf.getRange(start, 1, add.length, 3).setValues(add);
+    }
+  }
 }
 
 function makeSheet_(ss, name, head, rows) {
@@ -261,7 +311,9 @@ function getBootstrap() {
     procs: procs_(admin),
     cats: admin ? cats_() : [],
     doctors: doctors_(),
-    beds: beds_(),
+    rooms: rooms_(),
+    refs: refs_(),
+    times: times_(),
     vendors: edit ? vendors_() : [],
     items: edit ? items_() : [],
     perInpatient: admin ? num_(aconf_()['入院1人あたり収入(円)']) : null,
@@ -286,7 +338,7 @@ function getBookings(from, to) {
 
 function publicBooking_(b) {
   return { id: b.id, patientId: b.patientId, proc: b.proc, kind: b.kind, opDate: b.opDate, eye: b.eye, doctor: b.doctor,
-    admit: b.admit, nights: b.nights, bed: b.bed, status: b.status, memo: b.memo };
+    admit: b.admit, atime: b.atime, nights: b.nights, room: b.room, ref: b.ref, status: b.status, memo: b.memo };
 }
 
 /** 新規登録（p.id なし）または変更（p.id あり） */
@@ -300,26 +352,28 @@ function saveBooking(p) {
     const all = bookings_();
     if (p.id && !all.some(b => b.id === p.id)) return { ok: false, message: '記録が見つかりません。画面を更新してください。' };
 
-    let bed = 0;
+    let room = 0;
     if (v.kind === '入院') {
-      const bedNos = beds_().map(b => b.no);
-      const end = addDays_(v.admit, v.nights);
+      const t = times_();
+      const roomNos = rooms_().map(r => r.no);
+      const s1 = startKey_(v), e1 = endKey_(v, t.discharge);
       const others = all.filter(b => b.status !== '取消' && b.kind === '入院' && b.id !== p.id);
-      const busy = no => others.some(b => b.bed === no && overlap_(v.admit, end, b.admit, endOf_(b)));
-      bed = Number(p.bed) || 0;
-      if (bed) {
-        if (bedNos.indexOf(bed) < 0) return { ok: false, message: 'そのベッドは使用できません。' };
-        if (busy(bed)) return { ok: false, message: 'ベッド' + bed + 'はこの期間ふさがっています。' };
+      const busy = no => others.some(b => b.room === no && s1 < endKey_(b, t.discharge) && startKey_(b) < e1);
+      room = Number(p.room) || 0;
+      if (room) {
+        if (roomNos.indexOf(room) < 0) return { ok: false, message: 'その部屋は使用できません。' };
+        if (busy(room)) return { ok: false, message: roomName_(room) + 'はこの期間ふさがっています。' };
       } else {
-        bed = bedNos.find(no => !busy(no)) || 0;
-        if (!bed) return { ok: false, message: 'この期間に空いているベッドがありません。' };
+        room = roomNos.find(no => !busy(no)) || 0;
+        if (!room) return { ok: false, message: 'この期間に空いている部屋がありません。' };
       }
     }
 
     const sh = sheet_(SH.BOOK);
     const now = new Date();
+    const inp = v.kind === '入院';
     const rowVals = [v.patientId, v.proc.code, v.kind, parseYmd_(v.opDate), v.eye, v.doctor,
-      v.kind === '入院' ? parseYmd_(v.admit) : '', v.kind === '入院' ? v.nights : '', v.kind === '入院' ? bed : '',
+      inp ? parseYmd_(v.admit) : '', inp ? v.atime : '', inp ? v.nights : '', inp ? room : '', v.ref,
       v.status, v.memo];
     let id, row, eventId = '';
     if (p.id) {
@@ -327,18 +381,16 @@ function saveBooking(p) {
       id = cur.id; row = cur.row; eventId = cur.eventId;
       sh.getRange(row, B.pid + 1, 1, rowVals.length).setValues([rowVals]);
       sh.getRange(row, B.uBy + 1, 1, 2).setValues([[u.email, now]]);
-      log_(u, '変更', id, describeBooking_(v, bed));
+      log_(u, '変更', id, describeBooking_(v, room));
     } else {
       id = newId_('B');
       sh.appendRow([id].concat(rowVals, [u.email, now, u.email, now, '']));
       row = sh.getLastRow();
-      log_(u, '登録', id, describeBooking_(v, bed));
+      log_(u, '登録', id, describeBooking_(v, room));
     }
-    const start = v.kind === '入院' ? v.admit : v.opDate;
-    const end = v.kind === '入院' ? addDays_(v.admit, v.nights) : v.opDate;
-    syncCalendar_(row, eventId, calTitle_(v, bed), start, end, false);
-    const where = v.kind === '入院' ? 'ベッド' + bed + 'に' : '外来手術として';
-    return { ok: true, id: id, bed: bed, message: v.patientId + ' を' + where + (p.id ? '変更しました' : '登録しました') };
+    syncCalendar_(row, eventId, calTitle_(v, room), v, false);
+    const where = inp ? roomName_(room) + '（' + v.atime + '入院）に' : '外来手術として';
+    return { ok: true, id: id, room: room, message: v.patientId + ' を' + where + (p.id ? '変更しました' : '登録しました') };
   } finally {
     lock.releaseLock();
   }
@@ -357,7 +409,9 @@ function validateBooking_(p) {
   if (!proc || !proc.active) return { error: '術式を選んでください。' };
   if (!eye) return { error: '右・左・両眼のどれかを選んでください。' };
   const doctor = str_(p.doctor).slice(0, 50);
-  let admit = '', nights = 0;
+  const refName = str_(p.ref).slice(0, 50);
+  const refRow = refs_().find(r => r.name === refName);
+  let admit = '', nights = 0, atime = '';
   if (kind === '入院') {
     admit = str_(p.admit) || opDate;
     if (!isYmd_(admit)) return { error: '入院日の形式が正しくありません。' };
@@ -365,10 +419,19 @@ function validateBooking_(p) {
     nights = Math.round(Number(p.nights));
     if (!isFinite(nights) || nights < 0 || nights > 60) return { error: '泊数を選んでください。' };
     if (addDays_(admit, nights) < opDate) return { error: '手術日が退院日より後になっています。泊数を確認してください。' };
+    if (refRow && refRow.time) {
+      atime = refRow.time;                               // 紹介元で入院時刻が決まっている
+    } else {
+      atime = hm_(p.atime);
+      if (!atime) return { error: '入院時刻を選んでください。' };
+      const t = times_();
+      if (atime < t.open || atime > t.close) return { error: '入院時刻は ' + t.open + '〜' + t.close + ' の間で選んでください。' };
+    }
   }
   return {
     patientId: patientId.slice(0, 40), proc: proc, kind: kind, eye: eye, doctor: doctor, opDate: opDate,
-    admit: admit, nights: nights, status: p.status === '確定' ? '確定' : '仮', memo: str_(p.memo).slice(0, 200)
+    admit: admit, atime: atime, nights: nights, ref: refName, status: p.status === '確定' ? '確定' : '仮',
+    memo: str_(p.memo).slice(0, 200)
   };
 }
 
@@ -383,7 +446,7 @@ function cancelBooking(id) {
     sh.getRange(b.row, B.status + 1).setValue('取消');
     sh.getRange(b.row, B.uBy + 1, 1, 2).setValues([[u.email, new Date()]]);
     log_(u, '取消', id, b.patientId + ' 手術日' + b.opDate);
-    syncCalendar_(b.row, b.eventId, '', b.opDate, b.opDate, true);
+    syncCalendar_(b.row, b.eventId, '', b, true);
     return { ok: true, message: b.patientId + ' の記録を取り消しました' };
   } finally {
     lock.releaseLock();
@@ -617,9 +680,9 @@ function monthData_(ym) {
     return { vendor: v.name, rows: rows };
   });
 
-  // シミュレーション用：手術枠と病床
+  // シミュレーション用：手術枠と部屋
   const slots = slots_();
-  const bedNos = beds_().map(b => b.no);
+  const roomNos = rooms_().map(r => r.no);
   const perDay = {};
   live.forEach(b => { perDay[b.opDate] = (perDay[b.opDate] || 0) + 1; });
   let remaining = 0, totalSlots = 0, occupied = 0;
@@ -627,7 +690,8 @@ function monthData_(ym) {
     const s = Number(slots[WEEKDAYS[parseYmd_(ds).getDay()]]) || 0;
     totalSlots += s;
     if (ds >= today) remaining += Math.max(0, s - (perDay[ds] || 0));
-    occupied += live.filter(b => b.kind === '入院' && bedNos.indexOf(b.bed) >= 0 && b.admit <= ds && endOf_(b) >= ds).length;
+    // 部屋の使用：その日の夜に泊まっている部屋の数
+    occupied += live.filter(b => b.kind === '入院' && roomNos.indexOf(b.room) >= 0 && b.nights > 0 && b.admit <= ds && addDays_(b.admit, b.nights) > ds).length;
   });
   const cases = ops.length;
   const surgeryIncome = tin.income + tout.income;
@@ -646,7 +710,7 @@ function monthData_(ym) {
     dispoByDay: dispoByDay,
     orderSummary: orderSummary,
     sim: {
-      remainingSlots: remaining, totalSlots: totalSlots, occupied: occupied, capacity: bedNos.length * nDays,
+      remainingSlots: remaining, totalSlots: totalSlots, occupied: occupied, capacity: roomNos.length * nDays,
       avgIncomePerCase: cases ? surgeryIncome / cases : avgCatIncome_(catList)
     }
   };
@@ -682,6 +746,23 @@ function exportMonthly(ym) {
   return writeXlsx_('月次レポート_' + ym.replace('-', ''), models);
 }
 
+/** 部屋の管理表（日付×部屋）と入院一覧。from〜to は最長62日 */
+function exportRoomChart(from, to) {
+  require_(ROLES_ALL);
+  if (!isYmd_(from) || !isYmd_(to) || from > to) throw new Error('期間を正しく選んでください。');
+  if (addDays_(from, 61) < to) throw new Error('期間は62日以内にしてください。');
+  const t = times_();
+  const pm = procMap_();
+  const live = bookings_().filter(b => b.status !== '取消' && b.kind === '入院' && overlap_(b.admit, endOf_(b), from, to));
+  const data = {
+    from: from, to: to, facility: str_(conf_()['施設名']), discharge: t.discharge,
+    rooms: rooms_(),
+    bookings: live.map(b => Object.assign(publicBooking_(b), { procName: pm[b.proc] ? pm[b.proc].name : b.proc }))
+  };
+  return writeXlsx_('部屋管理表_' + from.replace(/-/g, '') + '-' + to.replace(/-/g, ''),
+    [buildRoomChartModel_(data), buildAdmissionListModel_(data)]);
+}
+
 /* ---- 出力の中身（シートの設計図）を作る：Apps Script に依存しない純粋な関数 ---- */
 
 function SheetModel_(name) {
@@ -693,6 +774,8 @@ function SheetModel_(name) {
   this.colFmt = {};
   this.borders = [];
   this.frozen = 0;
+  this.frozenCols = 0;
+  this.valignTop = false;
 }
 /** v: 値（'=' で始まる文字列は数式として書き込む）, st: { b: 太字, bg: 背景色, al: 寄せ } */
 SheetModel_.prototype.set = function (r, c, v, st) {
@@ -991,6 +1074,93 @@ function buildOrderModel_(order, vendor, vendorItems, includeAll, facility) {
   return m;
 }
 
+const ROOM_ST = {
+  in: { bg: '#FCE9D6' },          // 入院日
+  stay: { bg: '#E3EEF8' },        // 在院中
+  out: { bg: '#EEF5E6' },         // 退院のみ
+  tent: { color: '#7A6E5D' }      // 仮
+};
+
+/**
+ * 部屋の管理表：行＝日付、列＝部屋。各セルに その日の退院・入院・在院 を書く。
+ * 右端に 入院・退院・今夜の在室・空き の数。
+ */
+function buildRoomChartModel_(d) {
+  const m = new SheetModel_('部屋管理表');
+  const rooms = d.rooms;
+  const nR = rooms.length;
+  const md = s => Number(s.slice(5, 7)) + '/' + Number(s.slice(8, 10));
+  m.set(1, 1, '部屋管理表　' + md(d.from) + '〜' + md(d.to) + (d.facility ? '　' + d.facility : ''), { b: true });
+  m.set(2, 1, '入＝入院（時刻）　退＝退院（' + hmShort_(d.discharge) + '）　術＝手術日　［仮］＝未確定　患者IDのみ表示');
+  const head = ['日付', '曜'].concat(rooms.map(r => r.name), ['入院', '退院', '今夜の在室', '空き']);
+  m.row(4, 1, head, HEAD_ST);
+
+  const byRoom = {};
+  rooms.forEach(r => { byRoom[r.no] = d.bookings.filter(b => b.room === r.no); });
+  const label = b => b.patientId + ' ' + b.procName + '（' + b.eye + '）' + (b.status === '仮' ? '［仮］' : '');
+
+  let r = 4;
+  for (let ds = d.from; ds <= d.to; ds = addDays_(ds, 1)) {
+    r++;
+    const w = parseYmd_(ds).getDay();
+    const daySt = w === 0 ? { color: '#9A2A1C', b: true } : w === 6 ? { color: '#1F4E79', b: true } : { b: true };
+    m.set(r, 1, md(ds), daySt);
+    m.set(r, 2, WEEKDAYS.charAt(w), daySt);
+    let nIn = 0, nOut = 0, nNight = 0;
+    rooms.forEach((room, i) => {
+      const lines = [];
+      let kind = '';
+      let nAll = 0, nTent = 0;                         // 仮の色は、セルの全員が仮のときだけ
+      byRoom[room.no].filter(b => b.nights > 0 && endOf_(b) === ds).forEach(b => {
+        lines.push('退 ' + hmShort_(d.discharge) + ' ' + b.patientId); kind = kind || 'out'; nOut++;
+        nAll++; if (b.status === '仮') nTent++;
+      });
+      byRoom[room.no].filter(b => b.admit === ds).sort((a, b) => a.atime < b.atime ? -1 : 1).forEach(b => {
+        lines.push('入 ' + hmShort_(b.atime) + ' ' + label(b) + (b.ref ? ' ' + b.ref : '') +
+          (b.opDate === ds ? '／術' : '／術 ' + md(b.opDate)) + (b.nights === 0 ? '／当日退院' : ''));
+        kind = 'in'; nIn++;
+        nAll++; if (b.status === '仮') nTent++;
+      });
+      byRoom[room.no].filter(b => b.admit < ds && endOf_(b) > ds).forEach(b => {
+        const day = diffDays_(b.opDate, ds);
+        lines.push('在院 ' + b.patientId + (day === 0 ? '／術' : day > 0 ? '（術後' + day + '日）' : '（術前）'));
+        if (kind !== 'in') kind = 'stay';
+        nAll++; if (b.status === '仮') nTent++;
+      });
+      if (byRoom[room.no].some(b => b.nights > 0 && b.admit <= ds && endOf_(b) > ds)) nNight++;
+      const st = Object.assign({ wrap: true }, kind ? ROOM_ST[kind] : {}, nAll && nAll === nTent ? ROOM_ST.tent : {});
+      m.set(r, 3 + i, lines.join('\n'), st);
+    });
+    m.row(r, 3 + nR, [nIn, nOut, nNight, nR - nNight]);
+  }
+  m.box(4, 1, r - 3, head.length);
+  m.widths = { 1: 52, 2: 30 };
+  rooms.forEach((_, i) => { m.widths[3 + i] = 210; });
+  for (let c = 3 + nR; c < 3 + nR + 4; c++) m.widths[c] = 62;
+  m.frozen = 4;
+  m.frozenCols = 2;
+  m.valignTop = true;
+  return m;
+}
+
+/** 入院一覧：期間にかかる入院を入院日時の順に並べる */
+function buildAdmissionListModel_(d) {
+  const m = new SheetModel_('入院一覧');
+  const head = ['入院日', '入院時刻', '部屋', '患者ID', '術式', '眼', '手術日', '退院日', '泊数', '執刀医', '紹介元', '状態', 'メモ'];
+  m.row(1, 1, head, HEAD_ST);
+  const roomName = no => (d.rooms.find(x => x.no === no) || { name: no + '号室' }).name;
+  const list = d.bookings.slice().sort((a, b) => (a.admit + a.atime + a.room) < (b.admit + b.atime + b.room) ? -1 : 1);
+  list.forEach((b, i) => {
+    m.row(i + 2, 1, [b.admit, hmShort_(b.atime), roomName(b.room), b.patientId, b.procName, b.eye, b.opDate, endOf_(b),
+      b.nights, b.doctor, b.ref, b.status, b.memo], b.status === '仮' ? ROOM_ST.tent : null);
+  });
+  m.box(1, 1, list.length + 1, head.length);
+  m.widths = { 1: 90, 2: 64, 3: 70, 4: 90, 5: 160, 6: 36, 7: 90, 8: 90, 9: 40, 10: 90, 11: 110, 12: 44, 13: 200 };
+  m.colFmt = { 4: '@' };
+  m.frozen = 1;
+  return m;
+}
+
 /* ---- 設計図をスプレッドシートに書き、xlsx にして返す ---- */
 function writeXlsx_(baseName, models) {
   const ss = SpreadsheetApp.create(baseName);
@@ -1015,7 +1185,7 @@ function renderModel_(sh, m) {
   if (sh.getMaxRows() < R) sh.insertRowsAfter(sh.getMaxRows(), R - sh.getMaxRows());
   if (sh.getMaxColumns() < C) sh.insertColumnsAfter(sh.getMaxColumns(), C - sh.getMaxColumns());
   const grid = v => Array.from({ length: R }, () => Array.from({ length: C }, () => v));
-  const vals = grid(''), weights = grid('normal'), bgs = grid('#ffffff'), colors = grid('#000000');
+  const vals = grid(''), weights = grid('normal'), bgs = grid('#ffffff'), colors = grid('#000000'), wraps = grid(false);
   Object.keys(m.cells).forEach(k => {
     const [r, c] = k.split(',').map(Number);
     const cell = m.cells[k];
@@ -1026,15 +1196,20 @@ function renderModel_(sh, m) {
       if (cell.st.b) weights[r - 1][c - 1] = 'bold';
       if (cell.st.bg) bgs[r - 1][c - 1] = cell.st.bg;
       if (cell.st.color) colors[r - 1][c - 1] = cell.st.color;
+      if (cell.st.wrap) wraps[r - 1][c - 1] = true;
     }
   });
+  // 書式を先に入れる（「@」の列は値を書く前に文字列にしておかないと先頭の0が消える）
+  Object.keys(m.colFmt).forEach(c => sh.getRange(1, Number(c), R, 1).setNumberFormat(m.colFmt[c]));
   const range = sh.getRange(1, 1, R, C);
   range.setValues(vals).setFontWeights(weights).setBackgrounds(bgs).setFontColors(colors);
-  Object.keys(m.colFmt).forEach(c => sh.getRange(1, Number(c), R, 1).setNumberFormat(m.colFmt[c]));
+  range.setWraps(wraps);
+  if (m.valignTop) range.setVerticalAlignment('top');
   m.borders.forEach(b => sh.getRange(b[0], b[1], b[2], b[3])
     .setBorder(true, true, true, true, true, true, '#9A958C', SpreadsheetApp.BorderStyle.SOLID));
   Object.keys(m.widths).forEach(c => sh.setColumnWidth(Number(c), m.widths[c]));
   if (m.frozen) sh.setFrozenRows(m.frozen);
+  if (m.frozenCols) sh.setFrozenColumns(m.frozenCols);
 }
 
 function safeName_(s) {
@@ -1207,10 +1382,31 @@ function doctors_() {
   return rows_(SH.DOC).filter(r => str_(r[0]) && truthy_(r[1])).map(r => ({ name: str_(r[0]) }));
 }
 
-function beds_() {
-  return rows_(SH.BED).filter(r => truthy_(r[2]) && Number(r[0]))
-    .map(r => ({ no: Number(r[0]), name: str_(r[1]) || ('ベッド' + r[0]) }))
+function rooms_() {
+  return rows_(SH.ROOM).filter(r => truthy_(r[2]) && Number(r[0]))
+    .map(r => ({ no: Number(r[0]), name: str_(r[1]) || (r[0] + '号室') }))
     .sort((a, b) => a.no - b.no);
+}
+
+function roomName_(no) {
+  const r = rows_(SH.ROOM).find(x => Number(x[0]) === no);
+  return r && str_(r[1]) ? str_(r[1]) : no + '号室';
+}
+
+/** 紹介元マスタ。time が入っている紹介元は入院時刻がその時刻に決まる */
+function refs_() {
+  return rows_(SH.REF).filter(r => str_(r[0]) && truthy_(r[2])).map(r => ({ name: str_(r[0]), time: hm_(r[1]) }));
+}
+
+/** 入院時刻のボタンと、退院時刻（設定シート） */
+function times_() {
+  const c = conf_();
+  const open = hm_(c['入院受付開始']) || '09:30';
+  const close = hm_(c['入院受付終了']) || '15:00';
+  const step = Math.max(5, Math.round(num_(c['入院時刻の刻み(分)']) || 30));
+  const slots = [];
+  for (let m = toMin_(open); m <= toMin_(close); m += step) slots.push(fromMin_(m));
+  return { open: open, close: close, step: step, slots: slots, discharge: hm_(c['退院時刻']) || '09:30' };
 }
 
 function slots_() {
@@ -1268,7 +1464,8 @@ function bookings_() {
     out.push({
       id: str_(r[B.id]), patientId: str_(r[B.pid]), proc: str_(r[B.proc]), kind: str_(r[B.kind]) === '外来' ? '外来' : '入院',
       opDate: ymd_(r[B.op]), eye: EYES.indexOf(str_(r[B.eye])) >= 0 ? str_(r[B.eye]) : '右', doctor: str_(r[B.doc]),
-      admit: ymd_(r[B.admit]), nights: Math.max(0, Math.round(num_(r[B.nights]))), bed: Number(r[B.bed]) || 0,
+      admit: ymd_(r[B.admit]), atime: hm_(r[B.atime]) || '09:30', nights: Math.max(0, Math.round(num_(r[B.nights]))),
+      room: Number(r[B.room]) || 0, ref: str_(r[B.ref]),
       status: str_(r[B.status]) || '仮', memo: str_(r[B.memo]), eventId: str_(r[B.ev]), row: i + 1
     });
   }
@@ -1293,8 +1490,30 @@ function orders_() {
 
 /* ---- 日付・その他 ---- */
 function eyes_(eye) { return eye === '両' ? 2 : 1; }
-/** 入院の最終日（退院日）。退院日も同じベッドを使う扱い */
+/** 入院の最終日（退院日） */
 function endOf_(b) { return b.kind === '入院' ? addDays_(b.admit, b.nights) : b.opDate; }
+/** 部屋を使い始める日時（'yyyy-MM-dd HH:mm'） */
+function startKey_(b) { return b.admit + ' ' + b.atime; }
+/** 部屋が空く日時。退院日の退院時刻（0泊なら入院日の終わり） */
+function endKey_(b, discharge) { return b.nights > 0 ? addDays_(b.admit, b.nights) + ' ' + discharge : b.admit + ' 24:00'; }
+/** 時刻を 'HH:mm' にそろえる（'9:30'、セルの時刻値、'930' なども受け付ける）。読めなければ '' */
+function hm_(v) {
+  if (v === null || v === undefined || v === '') return '';
+  if (v instanceof Date) {
+    let tz = TZ;
+    try { tz = SpreadsheetApp.getActive().getSpreadsheetTimeZone() || TZ; } catch (e) { /* 既定のタイムゾーン */ }
+    return Utilities.formatDate(v, tz, 'HH:mm');
+  }
+  const m = /^(\d{1,2})[:：時]?(\d{2})?分?$/.exec(String(v).trim());
+  if (!m) return '';
+  const h = Number(m[1]), mi = Number(m[2] || 0);
+  if (h > 24 || mi > 59) return '';
+  return ('0' + h).slice(-2) + ':' + ('0' + mi).slice(-2);
+}
+function toMin_(t) { const a = t.split(':').map(Number); return a[0] * 60 + a[1]; }
+function fromMin_(m) { return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2); }
+/** 表示用（'09:30' → '9:30'） */
+function hmShort_(t) { return t ? t.replace(/^0(\d)/, '$1') : ''; }
 function overlap_(a1, a2, b1, b2) { return a1 <= b2 && b1 <= a2; }
 function isYmd_(s) { return /^\d{4}-\d{2}-\d{2}$/.test(s || ''); }
 function ymd_(d) {
@@ -1303,17 +1522,20 @@ function ymd_(d) {
 }
 function parseYmd_(s) { const a = s.split('-').map(Number); return new Date(a[0], a[1] - 1, a[2]); }
 function addDays_(s, n) { const d = parseYmd_(s); d.setDate(d.getDate() + n); return ymd_(d); }
+/** a から b までの日数（b が後なら正） */
+function diffDays_(a, b) { return Math.round((parseYmd_(b) - parseYmd_(a)) / 86400000); }
 function newId_(prefix) {
   return prefix + Utilities.formatDate(new Date(), TZ, 'yyMMddHHmmss') + Math.floor(Math.random() * 900 + 100);
 }
 
-function describeBooking_(v, bed) {
+function describeBooking_(v, room) {
   return v.patientId + ' ' + v.kind + ' ' + v.proc.name + '（' + v.eye + '）手術' + v.opDate +
-    (v.kind === '入院' ? ' 入院' + v.admit + ' ' + v.nights + '泊 ベッド' + bed : '') + ' ' + (v.doctor || '') + ' ' + v.status;
+    (v.kind === '入院' ? ' 入院' + v.admit + ' ' + v.atime + ' ' + v.nights + '泊 ' + roomName_(room) : '') +
+    (v.ref ? ' 紹介元:' + v.ref : '') + ' ' + (v.doctor || '') + ' ' + v.status;
 }
-function calTitle_(v, bed) {
-  return (v.kind === '入院' ? 'ベッド' + bed + ' ' : '外来手術 ') + v.patientId + ' ' + v.proc.name + '（' + v.eye + '）' +
-    (v.doctor ? ' ' + v.doctor : '') + (v.status === '仮' ? '［仮］' : '');
+function calTitle_(v, room) {
+  return (v.kind === '入院' ? roomName_(room) + ' ' : '外来手術 ') + v.patientId + ' ' + v.proc.name + '（' + v.eye + '）' +
+    (v.doctor ? ' ' + v.doctor : '') + (v.ref ? ' ' + v.ref : '') + (v.status === '仮' ? '［仮］' : '');
 }
 
 /** 複数行をまとめて末尾に追加（行が足りなければ増やす） */
@@ -1328,28 +1550,33 @@ function log_(u, action, id, detail) {
   sheet_(SH.LOG).appendRow([new Date(), u.email, action, id, detail]);
 }
 
-/** 設定シートにカレンダーIDがあれば終日予定として反映 */
-function syncCalendar_(row, eventId, title, start, end, remove) {
+/**
+ * 設定シートにカレンダーIDがあれば反映する。
+ * 入院：入院日時から退院日の退院時刻までの予定。外来手術：手術日の終日予定。
+ */
+function syncCalendar_(row, eventId, title, v, remove) {
   const calId = str_(conf_()['カレンダーID']);
   if (!calId) return;
   try {
     const cal = CalendarApp.getCalendarById(calId);
     if (!cal) throw new Error('カレンダーが見つかりません: ' + calId);
     const sh = sheet_(SH.BOOK);
-    let ev = eventId ? cal.getEventById(eventId) : null;
+    const old = eventId ? cal.getEventById(eventId) : null;
+    if (old) old.deleteEvent();                          // 終日⇔時刻指定が変わることがあるので作り直す
     if (remove) {
-      if (ev) ev.deleteEvent();
       sh.getRange(row, B.ev + 1).setValue('');
       return;
     }
-    const s = parseYmd_(start), e = parseYmd_(addDays_(end, 1));
-    if (ev) {
-      ev.setTitle(title);
-      ev.setAllDayDates(s, e);
+    let ev;
+    if (v.kind === '入院') {
+      const at = (d, t) => { const x = parseYmd_(d); const a = t.split(':').map(Number); x.setHours(a[0], a[1], 0, 0); return x; };
+      const s = at(v.admit, v.atime);
+      const e = v.nights > 0 ? at(addDays_(v.admit, v.nights), times_().discharge) : at(addDays_(v.admit, 1), '00:00');
+      ev = cal.createEvent(title, s, e);
     } else {
-      ev = cal.createAllDayEvent(title, s, e);
-      sh.getRange(row, B.ev + 1).setValue(ev.getId());
+      ev = cal.createAllDayEvent(title, parseYmd_(v.opDate), parseYmd_(addDays_(v.opDate, 1)));
     }
+    sh.getRange(row, B.ev + 1).setValue(ev.getId());
   } catch (err) {
     log_({ email: 'system' }, 'カレンダー反映失敗', '', String(err));
   }

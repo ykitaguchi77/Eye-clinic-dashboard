@@ -22,6 +22,8 @@
     getMaxColumns() { return this.maxCols; }
     insertRowsAfter(_after, n) { this.maxRows += n; return this; }
     insertColumnsAfter(_after, n) { this.maxCols += n; return this; }
+    /** 列を1つ挿入し、右側のデータをずらす */
+    insertColumnAfter(after) { this.maxCols += 1; this.data.forEach(row => { if (row.length > after) row.splice(after, 0, ''); }); return this; }
     getLastRow() {
       for (let r = this.data.length; r >= 1; r--) {
         const row = this.data[r - 1];
@@ -61,6 +63,7 @@
       return this;
     }
     setFrozenRows(n) { this.frozen = n; return this; }
+    setFrozenColumns(n) { this.frozenCols = n; return this; }
     setColumnWidth(c, w) { this.widths[c] = w; return this; }
     getProtections() { return this.protection ? [this.protection] : []; }
     protect() {
@@ -109,6 +112,8 @@
     setFontColors(c) { return this.store(this.sh.colors, c); }
     setNumberFormat(f) { return this.store(this.sh.formats, null, f); }
     setDataValidation() { return this; }
+    setWraps(w) { this.sh.wraps = this.sh.wraps || {}; return this.store(this.sh.wraps, w); }
+    setVerticalAlignment() { return this; }
     setBorder() { this.sh.borders.push([this.r, this.c, this.nr, this.nc]); return this; }
     merge() { return this; }
   }
@@ -119,6 +124,7 @@
     getUrl() { return 'https://docs.google.com/spreadsheets/d/' + this.id + '/edit'; }
     getSheetByName(n) { return this.sheets.find(s => s.name === n) || null; }
     getSheets() { return this.sheets.slice(); }
+    getSpreadsheetTimeZone() { return 'Asia/Tokyo'; }
     insertSheet(n) {
       if (this.getSheetByName(n)) throw new Error('A sheet with the name "' + n + '" already exists.');
       const s = new MockSheet(this, n); this.sheets.push(s); return s;
@@ -189,7 +195,8 @@
       const ss = state.created.find(s => s.id === id);
       const dump = ss.sheets.map(s => ({
         name: s.name, data: s.data.map(row => row.map(v => v instanceof Date ? { date: Utilities.formatDate(v, '', 'yyyy-MM-dd') } : v)),
-        formats: s.formats, weights: s.weights, backgrounds: s.backgrounds, colors: s.colors, borders: s.borders, widths: s.widths, frozen: s.frozen
+        formats: s.formats, weights: s.weights, backgrounds: s.backgrounds, colors: s.colors, wraps: s.wraps || {}, borders: s.borders, widths: s.widths,
+        frozen: s.frozen, frozenCols: s.frozenCols || 0
       }));
       const json = JSON.stringify(dump);
       const bytes = typeof Buffer !== 'undefined' ? Array.from(Buffer.from(json, 'utf8')) : Array.from(new TextEncoder().encode(json));
@@ -199,7 +206,8 @@
   const CalendarApp = {
     getCalendarById() {
       return {
-        createAllDayEvent(title, s, e) { const ev = { id: 'ev' + state.calendar.length, title, s, e }; state.calendar.push(ev); return { getId: () => ev.id }; },
+        createAllDayEvent(title, s, e) { const ev = { id: 'ev' + state.calendar.length, title, s, e, allDay: true }; state.calendar.push(ev); return { getId: () => ev.id }; },
+        createEvent(title, s, e) { const ev = { id: 'ev' + state.calendar.length, title, s, e, allDay: false }; state.calendar.push(ev); return { getId: () => ev.id }; },
         getEventById(id) {
           const ev = state.calendar.find(x => x.id === id);
           return ev ? { setTitle(t) { ev.title = t; }, setAllDayDates(s, e) { ev.s = s; ev.e = e; }, deleteEvent() { ev.deleted = true; } } : null;

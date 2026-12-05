@@ -68,7 +68,7 @@ input[type=number]{text-align:right}
 .legend{display:flex;gap:10px;font-size:12px;color:var(--muted);flex-wrap:wrap}
 .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:4px;vertical-align:-1px;border:1px solid}
 .scroll{overflow-x:auto}
-#grid{min-width:680px}
+#grid{min-width:900px}
 .opwrap{max-height:540px;overflow:auto}
 .g-row{display:grid;grid-template-columns:64px minmax(0,1fr);border-bottom:1px solid #EEE9E0}
 .g-bed{font-weight:700;font-size:13px;display:flex;align-items:center}
@@ -78,17 +78,25 @@ input[type=number]{text-align:right}
 .g-day.sat{color:#1F4E79}
 .g-day.sun{color:#9A2A1C}
 .g-day.today{background:var(--accent-bg);font-weight:700}
-.g-cell{grid-row:1;height:46px;border:none;border-left:1px solid #EEE9E0;background:transparent;padding:0}
+.g-day{grid-column-end:span 2}
+.g-cell{grid-row:1;grid-column-end:span 2;height:46px;border:none;border-left:1px solid #EEE9E0;background:transparent;padding:0}
 .g-cell.wk{background:#F7F5F0}
 button.g-cell{cursor:pointer}
 button.g-cell:hover{background:var(--accent-bg)}
 .g-bar{grid-row:1;z-index:1;align-self:center;height:34px;margin:0 3px;border-radius:6px;border:1px solid transparent;font-size:12px;font-weight:700;text-align:left;padding:0 7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.g-bar.lines{height:36px;padding:2px 5px;font-size:11px;line-height:15px}
+.g-bar.lines span{display:block;overflow:hidden;text-overflow:ellipsis}
+.g-bar.lines span+span{font-weight:500}
 .g-bar.tent{border-style:dashed;background-image:repeating-linear-gradient(135deg,rgba(255,255,255,0) 0 6px,rgba(255,255,255,.6) 6px 12px)}
 .g-bar.cutL{border-top-left-radius:0;border-bottom-left-radius:0;margin-left:0}
 .g-bar.cutR{border-top-right-radius:0;border-bottom-right-radius:0;margin-right:0}
 .g-bar.pending{background:var(--accent-bg);border:2px dashed var(--accent);color:#7A3A06;cursor:default;z-index:2}
 .g-bar.editing{outline:3px solid var(--sel);outline-offset:1px}
 .g-usage{display:grid;font-size:12px;color:var(--muted);padding-top:5px;text-align:center}
+.g-usage>div{grid-column-end:span 2}
+.g-am{grid-row:1;border-left:1px dotted #E2DCD0;pointer-events:none}
+.chip:disabled{opacity:.45;cursor:default}
+.fixed{font-size:13px;color:var(--muted);margin-top:4px}
 .g-usage .full{color:#9A3412;font-weight:700}
 table.list{width:100%;border-collapse:collapse;font-size:14px}
 table.list th{font-size:12px;color:var(--muted);font-weight:500;text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
@@ -163,13 +171,15 @@ input[type=range]{width:100%;accent-color:var(--sel);height:32px}
         <div class="field"><span class="label">術式</span><div id="fProc"></div></div>
         <div class="field"><span class="label">眼</span><div class="chips seg" id="fEye"></div></div>
         <div class="field"><span class="label">執刀医</span><div class="chips" id="fDoc"></div></div>
+        <div class="field" id="fRefField"><span class="label">紹介元</span><div class="chips" id="fRef"></div></div>
         <div id="inOnly">
           <div class="field"><span class="label">入院日</span>
             <div class="chips seg" id="fAdmitMode"></div>
             <input type="date" id="fAdmit" style="margin-top:6px" hidden>
           </div>
+          <div class="field"><span class="label">入院時刻</span><div class="chips" id="fTime"></div><div class="fixed" id="fTimeNote"></div></div>
           <div class="field"><span class="label">泊数</span><div class="chips" id="fNights"></div></div>
-          <div class="field"><label class="label" for="fBed">ベッド</label><select id="fBed"></select></div>
+          <div class="field"><label class="label" for="fRoom">部屋</label><select id="fRoom"></select></div>
         </div>
         <div class="field"><span class="label">状態</span><div class="chips seg" id="fStatus"></div></div>
         <div class="field"><label class="label" for="fMemo">メモ</label><input type="text" id="fMemo" maxlength="200" autocomplete="off"></div>
@@ -190,9 +200,12 @@ input[type=range]{width:100%;accent-color:var(--sel);height:32px}
             <button type="button" class="ghost" id="next">次の週</button>
             <span id="range"></span>
             <span class="grow"></span>
-            <span class="legend" id="legend"></span>
+            <button type="button" class="ghost" id="roomXl">部屋管理表（Excel）</button>
           </div>
+          <div class="toolbar" style="margin-top:-4px"><span class="legend" id="legend"></span></div>
           <div class="scroll"><div id="grid"></div></div>
+          <div id="roomDl" class="dl"></div>
+          <p class="note" style="margin:6px 0 0">各日の左の細い列は退院（<span id="dischargeNote"></span>）まで、右の広い列は入院以降です。退院した部屋には同じ日に次の患者が入れます。</p>
         </div>
         <div class="panel">
           <h2>この2週間の手術</h2>
@@ -285,6 +298,13 @@ input[type=range]{width:100%;accent-color:var(--sel);height:32px}
         <div class="scroll"><table class="list" id="xOrders"></table></div>
         <div id="xDl" class="dl"></div>
       </div>
+      <div class="panel">
+        <h2>部屋管理表</h2>
+        <p class="note" style="margin-top:0">日付×部屋の表（入院・退院・在院）と入院一覧を、1つのExcelファイルにまとめて出力します。期間は62日まで。</p>
+        <div class="toolbar"><input type="date" id="xRoomFrom" style="width:170px" aria-label="開始日">〜<input type="date" id="xRoomTo" style="width:170px" aria-label="終了日">
+          <button type="button" class="primary" id="xRoomBtn">Excelで出力</button></div>
+        <div id="xRoomDl" class="dl"></div>
+      </div>
       <div class="panel" id="xMonthlyPanel">
         <h2>月次レポート</h2>
         <p class="note" style="margin-top:0">収益表・コスト計算用・支出合計・発注先ごとの発注集計を、1つのExcelファイルにまとめて出力します。</p>
@@ -333,7 +353,12 @@ const overlap = (a1, a2, b1, b2) => a1 <= b2 && b1 <= a2;
 const role = () => S.boot.user.role;
 const canEdit = () => role() === '管理' || role() === '入力';
 const isAdmin = () => role() === '管理';
-const bedName = no => (S.boot.beds.find(b => b.no === no) || { name: 'ベッド' + no }).name;
+const roomName = no => (S.boot.rooms.find(r => r.no === no) || { name: no + '号室' }).name;
+const short = t => t ? t.replace(/^0(\d)/, '$1') : '';
+const refOf = name => S.boot.refs.find(r => r.name === name);
+/** 部屋を使い始める日時・空く日時（'yyyy-MM-dd HH:mm'）。退院日の退院時刻に空く。0泊は入院日の終わりまで */
+const startKey = b => b.admit + ' ' + b.atime;
+const endKey = b => b.nights > 0 ? add(b.admit, b.nights) + ' ' + S.boot.times.discharge : b.admit + ' 24:00';
 const eyeLabel = e => e === '両' ? '両眼' : e === '左' ? '左眼' : '右眼';
 const errText = e => (e && e.message) ? e.message : String(e);
 function setMsg(id, text, kind) { const el = $(id); el.textContent = text || ''; el.className = 'msg' + (kind ? ' ' + kind : ''); }
@@ -364,6 +389,9 @@ async function init() {
   const ym = S.boot.today.slice(0, 7);
   ['oMonth', 'rMonth', 'xMonth', 'xRevMonth'].forEach(id => { $(id).value = ym; });
   $('oDate').value = S.boot.today;
+  $('xRoomFrom').value = monday(S.boot.today);
+  $('xRoomTo').value = add(monday(S.boot.today), 27);
+  $('dischargeNote').textContent = short(S.boot.times.discharge);
   resetForm();
   bindBook();
   bindOrder();
@@ -387,7 +415,7 @@ function showView(v) {
 /* ================= 入院・手術 ================= */
 function newForm() {
   return { patientId: '', kind: '', kindTouched: false, opDate: S.boot.today, proc: '', eye: '', doctor: '',
-    admitMode: 'same', admit: '', nights: 1, nightsTouched: false, bed: 0, status: '仮', memo: '' };
+    admitMode: 'same', admit: '', atime: '', ref: '', nights: 1, nightsTouched: false, room: 0, status: '仮', memo: '' };
 }
 
 function resetForm() {
@@ -416,7 +444,8 @@ function bindBook() {
   $('fMemo').oninput = e => { S.F.memo = e.target.value; };
   $('fOp').onchange = e => { S.F.opDate = e.target.value; followDates(); };
   $('fAdmit').onchange = e => { S.F.admit = e.target.value; S.F.admitMode = 'custom'; refreshBook(); };
-  $('fBed').onchange = e => { S.F.bed = Number(e.target.value) || 0; refreshBook(); };
+  $('fRoom').onchange = e => { S.F.room = Number(e.target.value) || 0; refreshBook(); };
+  $('roomXl').onclick = () => exportRooms(S.view, add(S.view, DAYS - 1), 'roomDl', $('roomXl'));
   $('formPanel').addEventListener('click', onFormClick);
   $('btnSave').onclick = saveBooking;
   $('btnCancelBk').onclick = cancelBooking;
@@ -439,6 +468,8 @@ function onFormClick(e) {
   }
   if (f === 'eye') F.eye = v;
   if (f === 'doc') F.doctor = v;
+  if (f === 'ref') { F.ref = v; const r = refOf(v); if (r && r.time) F.atime = r.time; }
+  if (f === 'time') F.atime = v;
   if (f === 'admit') { F.admitMode = v; }
   if (f === 'nights') { F.nights = Number(v); F.nightsTouched = true; }
   if (f === 'status') F.status = v;
@@ -472,16 +503,22 @@ function renderForm() {
   $('fEye').innerHTML = EYES.map(e => chip(e[1], F.eye === e[0], 'data-f="eye" data-v="' + e[0] + '"')).join('');
   $('fDoc').innerHTML = S.boot.doctors.map(d => chip(d.name, F.doctor === d.name, 'data-f="doc" data-v="' + esc(d.name) + '"')).join('') +
     chip('未定', F.doctor === '', 'data-f="doc" data-v=""');
+  $('fRefField').hidden = !S.boot.refs.length;
+  $('fRef').innerHTML = chip('なし', F.ref === '', 'data-f="ref" data-v=""') +
+    S.boot.refs.map(r => chip(r.name, F.ref === r.name, 'data-f="ref" data-v="' + esc(r.name) + '"', r.time ? short(r.time) + ' 入院' : '')).join('');
   $('inOnly').hidden = F.kind !== '入院';
+  const fixed = refOf(F.ref) && refOf(F.ref).time;
+  $('fTime').innerHTML = S.boot.times.slots.map(t => chip(short(t), F.atime === t, 'data-f="time" data-v="' + t + '"' + (fixed ? ' disabled' : ''))).join('');
+  $('fTimeNote').textContent = fixed ? F.ref + 'の患者は ' + short(fixed) + ' 入院です。' : '';
   $('fAdmitMode').innerHTML = chip('手術当日', F.admitMode === 'same', 'data-f="admit" data-v="same"') + chip('前日', F.admitMode === 'prev', 'data-f="admit" data-v="prev"') +
     chip('日付を指定', F.admitMode === 'custom', 'data-f="admit" data-v="custom"');
   $('fAdmit').hidden = F.admitMode !== 'custom';
   const nightOpts = [0, 1, 2, 3, 4, 5, 6, 7];
   if (nightOpts.indexOf(F.nights) < 0) nightOpts.push(F.nights);
   $('fNights').innerHTML = nightOpts.map(n => chip(n === 0 ? '0泊（日帰り入院）' : n + '泊' + (n + 1) + '日', F.nights === n, 'data-f="nights" data-v="' + n + '"')).join('');
-  const bedOpts = '<option value="0">自動（空いているベッド）</option>' + S.boot.beds.map(b => '<option value="' + b.no + '">' + esc(b.name) + '</option>').join('');
-  if ($('fBed').innerHTML !== bedOpts) $('fBed').innerHTML = bedOpts;
-  $('fBed').value = String(F.bed);
+  const roomOpts = '<option value="0">自動（空いている部屋）</option>' + S.boot.rooms.map(r => '<option value="' + r.no + '">' + esc(r.name) + '</option>').join('');
+  if ($('fRoom').innerHTML !== roomOpts) $('fRoom').innerHTML = roomOpts;
+  $('fRoom').value = String(F.room);
   $('fStatus').innerHTML = chip('仮押さえ', F.status === '仮', 'data-f="status" data-v="仮"') + chip('確定', F.status === '確定', 'data-f="status" data-v="確定"');
   renderPreview();
 }
@@ -489,12 +526,14 @@ function renderForm() {
 function alloc() {
   const F = S.F;
   if (F.kind !== '入院' || !F.admit) return null;
+  const me = { admit: F.admit, atime: F.atime || S.boot.times.slots[0], nights: F.nights };
+  const s1 = startKey(me), e1 = endKey(me);
   const s = F.admit, e = add(s, F.nights);
   const others = S.bookings.filter(b => b.kind === '入院' && b.id !== S.editingId);
-  const busy = no => others.some(b => b.bed === no && overlap(s, e, b.admit, endOf(b)));
-  if (F.bed) return busy(F.bed) ? { ng: bedName(F.bed) + 'はこの期間ふさがっています。自動を選ぶか、日付を変えてください。' } : { bed: F.bed, s, e };
-  const free = S.boot.beds.find(b => !busy(b.no));
-  return free ? { bed: free.no, s, e } : { ng: 'この期間に空いているベッドがありません。日付を変えてください。' };
+  const busy = no => others.some(b => b.room === no && s1 < endKey(b) && startKey(b) < e1);
+  if (F.room) return busy(F.room) ? { ng: roomName(F.room) + 'はこの期間ふさがっています。自動を選ぶか、日付・時刻を変えてください。' } : { room: F.room, s, e };
+  const free = S.boot.rooms.find(r => !busy(r.no));
+  return free ? { room: free.no, s, e } : { ng: 'この期間に空いている部屋がありません。日付を変えてください。' };
 }
 
 function missing() {
@@ -504,6 +543,7 @@ function missing() {
   if (!F.opDate) m.push('手術日');
   if (!F.proc) m.push('術式');
   if (!F.eye) m.push('眼');
+  if (F.kind === '入院' && !F.atime) m.push('入院時刻');
   return m;
 }
 
@@ -516,13 +556,14 @@ function renderPreview() {
     if (a && a.ng) { el.className = 'preview ng'; el.textContent = a.ng; ng = true; }
     else if (a) {
       el.className = 'preview ok';
-      el.innerHTML = '<strong>' + esc(bedName(a.bed)) + '</strong>　' + md(a.s) + ' 〜 ' + md(a.e) + '（' + F.nights + '泊）' +
+      el.innerHTML = '<strong>' + esc(roomName(a.room)) + '</strong>　' + md(a.s) + ' ' + (F.atime ? short(F.atime) + ' 入院' : '（時刻未選択）') +
+        ' 〜 ' + (F.nights > 0 ? md(a.e) + ' ' + short(S.boot.times.discharge) + ' 退院（' + F.nights + '泊）' : '当日退院') +
         (F.opDate && F.opDate !== a.s ? '<br>手術日 ' + md(F.opDate) : '');
       if (F.opDate && (F.opDate < a.s || F.opDate > a.e)) { el.className = 'preview ng'; el.textContent = '手術日が入院期間の外になっています。入院日か泊数を確認してください。'; ng = true; }
     } else { el.className = 'preview'; el.innerHTML = ''; }
   } else if (F.kind === '外来') {
     el.className = 'preview info';
-    el.textContent = '外来手術として登録します（ベッドは使いません）。';
+    el.textContent = '外来手術として登録します（部屋は使いません）。';
   } else { el.className = 'preview'; el.innerHTML = ''; }
   $('btnSave').disabled = ng || m.length > 0;
   $('btnSave').textContent = m.length ? '未入力：' + m.join('・') : (S.editingId ? '変更を保存' : '登録する');
@@ -543,7 +584,7 @@ async function loadBookings() {
 async function saveBooking() {
   const F = S.F;
   const p = { id: S.editingId, patientId: F.patientId.trim(), kind: F.kind, opDate: F.opDate, proc: F.proc, eye: F.eye,
-    doctor: F.doctor, admit: F.admit, nights: F.nights, bed: F.bed, status: F.status, memo: F.memo };
+    doctor: F.doctor, admit: F.admit, atime: F.atime, ref: F.ref, nights: F.nights, room: F.room, status: F.status, memo: F.memo };
   $('btnSave').disabled = true;
   setMsg('msgBook', '保存しています…');
   try {
@@ -577,15 +618,17 @@ function editBooking(id) {
   if (!canEdit()) {
     const p = procOf(b.proc);
     alert(b.patientId + '\n' + b.kind + '　' + (p ? p.name : b.proc) + '（' + eyeLabel(b.eye) + '）\n手術日 ' + md(b.opDate) +
-      (b.kind === '入院' ? '\n入院 ' + md(b.admit) + '〜' + md(endOf(b)) + '　' + bedName(b.bed) : '') + '\n執刀医 ' + (b.doctor || '未定') + '\n状態 ' + b.status +
+      (b.kind === '入院' ? '\n入院 ' + md(b.admit) + ' ' + short(b.atime) + ' 〜 ' + md(endOf(b)) + '　' + roomName(b.room) : '') +
+      (b.ref ? '\n紹介元 ' + b.ref : '') + '\n執刀医 ' + (b.doctor || '未定') + '\n状態 ' + b.status +
       (b.memo ? '\nメモ ' + b.memo : ''));
     return;
   }
   S.editingId = id;
   S.F = { patientId: b.patientId, kind: b.kind, kindTouched: true, opDate: b.opDate, proc: b.proc, eye: b.eye, doctor: b.doctor,
     admitMode: b.kind !== '入院' ? 'same' : b.admit === b.opDate ? 'same' : b.admit === add(b.opDate, -1) ? 'prev' : 'custom',
-    admit: b.kind === '入院' ? b.admit : b.opDate, nights: b.kind === '入院' ? b.nights : 1, nightsTouched: true,
-    bed: b.kind === '入院' ? b.bed : 0, status: b.status === '確定' ? '確定' : '仮', memo: b.memo };
+    admit: b.kind === '入院' ? b.admit : b.opDate, atime: b.kind === '入院' ? b.atime : '', ref: b.ref || '',
+    nights: b.kind === '入院' ? b.nights : 1, nightsTouched: true,
+    room: b.kind === '入院' ? b.room : 0, status: b.status === '確定' ? '確定' : '仮', memo: b.memo };
   $('formTitle').textContent = '記録の変更';
   $('btnCancelBk').hidden = false;
   $('btnNew').hidden = false;
@@ -602,54 +645,67 @@ function renderLegend() {
     '<span><i style="background:#fff;border-style:dashed;border-color:#4A4F57"></i>斜線＝仮押さえ</span>';
 }
 
+/**
+ * 部屋の表。1日を2列に分ける（左の細い列＝退院時刻まで、右の広い列＝入院以降）。
+ * 入院は入院日の右の列から退院日の左の列まで。0泊は入院日の右の列だけ。
+ */
 function renderGrid() {
   const vs = S.view, ve = add(vs, DAYS - 1);
-  const cols = 'grid-template-columns:repeat(' + DAYS + ',minmax(0,1fr))';
+  const cols = 'grid-template-columns:repeat(' + DAYS + ',minmax(0,1fr) minmax(0,3fr))';
   const days = Array.from({ length: DAYS }, (_, i) => add(vs, i));
   const a = canEdit() ? alloc() : null;
-  const usage = new Array(DAYS).fill(0);
+  const night = new Array(DAYS).fill(0);       // その日の夜に使っている部屋の数
   const ins = S.bookings.filter(b => b.kind === '入院');
-  let h = '<div class="g-row"><div class="g-bed" style="font-weight:500;font-size:12px;color:#4A4F57">病床</div><div class="g-track" style="' + cols + '">' +
-    days.map(d => {
+  const span = (admit, nights) => {
+    const e = add(admit, nights);
+    const start = admit < vs ? 1 : diff(vs, admit) * 2 + 2;
+    const end = nights === 0 ? diff(vs, admit) * 2 + 3 : (e > ve ? DAYS * 2 + 1 : diff(vs, e) * 2 + 2);
+    for (let d = admit; d < e; d = add(d, 1)) if (d >= vs && d <= ve) night[diff(vs, d)]++;
+    return 'grid-column:' + start + ' / ' + end;
+  };
+  let h = '<div class="g-row"><div class="g-bed" style="font-weight:500;font-size:12px;color:#4A4F57">部屋</div><div class="g-track" style="' + cols + '">' +
+    days.map((d, i) => {
       const w = pd(d).getDay();
       const cls = 'g-day' + (w === 6 ? ' sat' : '') + (w === 0 ? ' sun' : '') + (d === S.boot.today ? ' today' : '');
-      return '<div class="' + cls + '">' + (pd(d).getMonth() + 1) + '/' + pd(d).getDate() + '<small>' + '日月火水木金土'[w] + '</small></div>';
+      return '<div class="' + cls + '" style="grid-column-start:' + (i * 2 + 1) + '">' + (pd(d).getMonth() + 1) + '/' + pd(d).getDate() + '<small>' + '日月火水木金土'[w] + '</small></div>';
     }).join('') + '</div></div>';
 
-  S.boot.beds.forEach(bed => {
+  S.boot.rooms.forEach(room => {
     let t = '';
     days.forEach((d, i) => {
       const w = pd(d).getDay();
       const wk = (w === 0 || w === 6) ? ' wk' : '';
+      const pos = 'grid-column-start:' + (i * 2 + 1);
       t += canEdit()
-        ? '<button type="button" class="g-cell' + wk + '" style="grid-column:' + (i + 1) + '" data-act="cell" data-bed="' + bed.no + '" data-date="' + d + '" aria-label="' + esc(bed.name) + ' ' + md(d) + 'を入院日にする"></button>'
-        : '<div class="g-cell' + wk + '" style="grid-column:' + (i + 1) + '"></div>';
+        ? '<button type="button" class="g-cell' + wk + '" style="' + pos + '" data-act="cell" data-room="' + room.no + '" data-date="' + d + '" aria-label="' + esc(room.name) + ' ' + md(d) + 'を入院日にする"></button>'
+        : '<div class="g-cell' + wk + '" style="' + pos + '"></div>';
+      t += '<div class="g-am" style="grid-column:' + (i * 2 + 2) + '"></div>';
     });
-    ins.filter(b => b.bed === bed.no).forEach(b => {
+    ins.filter(b => b.room === room.no).forEach(b => {
       const e = endOf(b);
       if (e < vs || b.admit > ve) return;
-      const si = Math.max(0, diff(vs, b.admit)), ei = Math.min(DAYS - 1, diff(vs, e));
-      for (let i = si; i <= ei; i++) usage[i]++;
       const p = procOf(b.proc);
       const c = colorOf(p ? p.color : '');
       const tent = b.status !== '確定';
-      const cls = 'g-bar' + (tent ? ' tent' : '') + (b.admit < vs ? ' cutL' : '') + (e > ve ? ' cutR' : '') + (b.id === S.editingId ? ' editing' : '');
-      const label = b.patientId + '　' + (p ? p.name : b.proc) + '（' + b.eye + '）' + (tent ? '［仮］' : '');
-      const title = label + '　入院' + md(b.admit) + '〜' + md(e) + '　手術' + md(b.opDate) + (b.doctor ? '　' + b.doctor : '') + (b.memo ? '　' + b.memo : '');
-      t += '<button type="button" class="' + cls + '" data-act="bar" data-id="' + esc(b.id) + '" style="grid-column:' + (si + 1) + ' / span ' + (ei - si + 1) +
-        ';background-color:' + c.bg + ';color:' + c.fg + (tent ? ';border-color:' + c.fg : '') + '" title="' + esc(title) + '">' + esc(label) + '</button>';
+      const cls = 'g-bar lines' + (tent ? ' tent' : '') + (b.admit < vs ? ' cutL' : '') + (e > ve ? ' cutR' : '') + (b.id === S.editingId ? ' editing' : '');
+      const sub = short(b.atime) + '入 ' + (p ? p.name : b.proc) + '（' + b.eye + '）' + (tent ? '［仮］' : '');
+      const title = b.patientId + '　' + (p ? p.name : b.proc) + '（' + b.eye + '）　入院' + md(b.admit) + ' ' + short(b.atime) + '〜' +
+        (b.nights > 0 ? md(e) + ' ' + short(S.boot.times.discharge) : '当日退院') + '　手術' + md(b.opDate) +
+        (b.ref ? '　紹介元 ' + b.ref : '') + (b.doctor ? '　' + b.doctor : '') + (b.memo ? '　' + b.memo : '') + (tent ? '　［仮］' : '');
+      t += '<button type="button" class="' + cls + '" data-act="bar" data-id="' + esc(b.id) + '" style="' + span(b.admit, b.nights) +
+        ';background-color:' + c.bg + ';color:' + c.fg + (tent ? ';border-color:' + c.fg : '') + '" title="' + esc(title) + '"><span>' + esc(b.patientId) +
+        '</span><span>' + esc(sub) + '</span></button>';
     });
-    if (a && !a.ng && a.bed === bed.no && !(a.e < vs || a.s > ve)) {
-      const si = Math.max(0, diff(vs, a.s)), ei = Math.min(DAYS - 1, diff(vs, a.e));
-      for (let i = si; i <= ei; i++) usage[i]++;
+    if (a && !a.ng && a.room === room.no && !(a.e < vs || a.s > ve)) {
       const p = procOf(S.F.proc);
-      t += '<div class="g-bar pending" style="grid-column:' + (si + 1) + ' / span ' + (ei - si + 1) + '">' + (S.editingId ? '変更後' : '新規') + '　' + esc(p ? p.name : '') + '</div>';
+      t += '<div class="g-bar pending" style="' + span(a.s, S.F.nights) + '">' + (S.editingId ? '変更後' : '新規') + '　' +
+        esc((S.F.atime ? short(S.F.atime) + ' ' : '') + (p ? p.name : '')) + '</div>';
     }
-    h += '<div class="g-row"><div class="g-bed">' + esc(bed.name) + '</div><div class="g-track" style="' + cols + '">' + t + '</div></div>';
+    h += '<div class="g-row"><div class="g-bed">' + esc(room.name) + '</div><div class="g-track" style="' + cols + '">' + t + '</div></div>';
   });
-  const nb = S.boot.beds.length;
-  h += '<div class="g-row" style="border-bottom:none"><div class="g-bed" style="font-weight:500;font-size:12px;color:#4A4F57">使用数</div><div class="g-usage" style="' + cols + '">' +
-    usage.map(u => '<div class="' + (u >= nb ? 'full' : '') + '">' + u + '/' + nb + '</div>').join('') + '</div></div>';
+  const nr = S.boot.rooms.length;
+  h += '<div class="g-row" style="border-bottom:none"><div class="g-bed" style="font-weight:500;font-size:12px;color:#4A4F57">今夜の在室</div><div class="g-usage" style="' + cols + '">' +
+    night.map((u, i) => '<div class="' + (u >= nr ? 'full' : '') + '" style="grid-column-start:' + (i * 2 + 1) + '">' + u + '/' + nr + '</div>').join('') + '</div></div>';
   $('grid').innerHTML = h;
 }
 
@@ -660,7 +716,7 @@ function onGridClick(e) {
   if (t.dataset.act === 'cell' && canEdit()) {
     const F = S.F;
     F.kind = '入院'; F.kindTouched = true;
-    F.admit = t.dataset.date; F.bed = Number(t.dataset.bed);
+    F.admit = t.dataset.date; F.room = Number(t.dataset.room);
     if (!F.opDate || F.opDate < F.admit || F.opDate > add(F.admit, F.nights)) F.opDate = F.admit;
     F.admitMode = F.admit === F.opDate ? 'same' : F.admit === add(F.opDate, -1) ? 'prev' : 'custom';
     syncFormInputs();
@@ -909,7 +965,18 @@ async function exportMonthly(ym, boxId, btn) {
   finally { btn.disabled = false; btn.textContent = label; }
 }
 
+async function exportRooms(from, to, boxId, btn) {
+  if (!from || !to || from > to) { $(boxId).textContent = '期間を正しく選んでください。'; return; }
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = '作成中…';
+  $(boxId).textContent = 'Excelファイルを作成しています…';
+  try { download(await call('exportRoomChart', from, to), boxId); }
+  catch (e) { $(boxId).textContent = errText(e); }
+  finally { btn.disabled = false; btn.textContent = label; }
+}
+
 function bindOut() {
+  $('xRoomBtn').onclick = () => exportRooms($('xRoomFrom').value, $('xRoomTo').value, 'xRoomDl', $('xRoomBtn'));
   $('xMonth').onchange = loadOutOrders;
   $('xAll').onclick = () => $('xAll').setAttribute('aria-pressed', $('xAll').getAttribute('aria-pressed') !== 'true');
   $('xOrders').onclick = e => {
@@ -1004,7 +1071,7 @@ function renderSim() {
   const extra = d.sim.remainingSlots * fill * d.sim.avgIncomePerCase;
   $('simSlots').textContent = d.sim.remainingSlots + '枠（月間 ' + d.sim.totalSlots + '枠）';
   $('simTotal').textContent = yen(income + extra);
-  $('simNote').textContent = '見込み＝現在の利益（収入）＋残りの手術枠×埋まり率×1件あたり平均収入（' + yen(d.sim.avgIncomePerCase) + '）。手術枠は「手術枠マスタ」で設定します。病床稼働率 ' +
+  $('simNote').textContent = '見込み＝現在の利益（収入）＋残りの手術枠×埋まり率×1件あたり平均収入（' + yen(d.sim.avgIncomePerCase) + '）。手術枠は「手術枠マスタ」で設定します。部屋稼働率（夜の在室） ' +
     (d.sim.capacity ? Math.round(100 * d.sim.occupied / d.sim.capacity) : 0) + '%。';
 }
 

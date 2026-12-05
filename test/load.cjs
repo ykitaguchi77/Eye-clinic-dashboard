@@ -16,7 +16,7 @@ module.exports = function load(codePath) {
   sandbox.GasMock.reset();
   const code = fs.readFileSync(codePath || path.join(__dirname, '..', 'src', 'Code.gs'), 'utf8');
   // const/let のトップレベル宣言も外から参照できるように、最後に関数群をまとめて公開する
-  vm.runInContext(code + '\n;globalThis.__T = { SH, ASH, HEAD, ADMIN_PROP, B, O, SheetModel_, monthData_, buildRevenueModel_, buildExpenseModel_, buildCostModel_, buildOrderSummaryModel_, buildOrderModel_, procs_, cats_, items_, vendors_, bookings_, orders_ };', sandbox);
+  vm.runInContext(code + '\n;globalThis.__T = { SH, ASH, HEAD, ADMIN_PROP, B, O, SheetModel_, monthData_, buildRevenueModel_, buildExpenseModel_, buildCostModel_, buildOrderSummaryModel_, buildOrderModel_, procs_, cats_, items_, vendors_, bookings_, orders_, hm_, times_, buildRoomChartModel_ };', sandbox);
   return { ctx: sandbox, mock: sandbox.GasMock, T: sandbox.__T };
 };
 

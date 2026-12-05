@@ -96,7 +96,7 @@ if (!fs.existsSync(CLASP_JSON)) {
   clasp(['push', '--force']);
 
   console.log('\n▶ ウェブアプリとして公開します…');
-  const dep = lastJson(clasp(['create-deployment', '--description', 'v0.3 ' + today, '--json'], { capture: true }));
+  const dep = lastJson(clasp(['create-deployment', '--description', 'v0.4 ' + today, '--json'], { capture: true }));
   fs.writeFileSync(DEPLOY_JSON, JSON.stringify({ deploymentId: dep.deploymentId, spreadsheetId: created.parentId, scriptId: created.scriptId }, null, 2));
 
   console.log('\n==================== 完了 ====================');
